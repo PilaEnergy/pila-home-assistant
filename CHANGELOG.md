@@ -5,6 +5,12 @@ All notable changes to the Pila Home Assistant integration.
 ## Unreleased
 
 ### Added
+- **Battery mode** select: `auto`, `charge`, `self_consumption`, or `passthrough`. Home Assistant can now decide when each Pila charges and when it runs your loads from the battery, while staying on the grid. Shows the mode Pila is actually in.
+- **Charge power** number: how fast Pila charges in `charge` mode, so an automation can follow your solar surplus.
+- Example automations: charge Pila only from excess solar, and run from the battery during peak rates.
+
+### Changed
+- **Grid mode** is now **Site grid mode**, since it takes every Pila in your home off the grid at once. Existing entity IDs stay the same until you recreate them.
 - Temperature sensors: **Battery Max Temperature**, **Battery Min Temperature**, **Internal Max Temperature**, and **CPU Temperature**.
 - Fridge and freezer sensor entities: temperature, humidity, and light for each Pila sensor paired to an appliance.
 - Initial public documentation.
