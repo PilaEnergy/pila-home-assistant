@@ -21,7 +21,7 @@ Monitor and control your [Pila](https://pilaenergy.com) battery from [Home Assis
 
 | Requirement | Notes |
 |---|---|
-| Pila firmware | 1.2 or newer |
+| Pila firmware | 1.2 or newer. [Battery mode control](#battery-mode-control) needs 1.4 or newer. |
 | Home Assistant | 2024.x or newer (MQTT discovery v2 schema) |
 | MQTT broker | Any MQTT 3.1.1 broker. Mosquitto add-on recommended. |
 | Network | Pila and Home Assistant must be on the same local network |
@@ -157,7 +157,7 @@ A sensor you pair after Pila connects to Home Assistant shows up the next time P
 
 ## Battery mode control
 
-Home Assistant can tell each Pila what its battery should do while it stays connected to the grid. The point: **you decide when your Pila charges and when it runs your loads**, based on anything Home Assistant knows, like your solar inverter, your whole-home battery, your utility rates, or the time of day.
+Home Assistant can tell each Pila what its battery should do while it stays connected to the grid. Requires Pila firmware 1.4 or newer. The point: **you decide when your Pila charges and when it runs your loads**, based on anything Home Assistant knows, like your solar inverter, your whole-home battery, your utility rates, or the time of day.
 
 The classic case is a home on a solar export plan that pays very little, like California's NEM 3.0. On sunny afternoons you export your extra solar for pennies, and at night you buy power back at full price. With battery mode, Home Assistant can charge your Pila only from solar you would otherwise export, then run your fridge from the Pila after dark. That energy stays in your home, and your whole-home battery has less to carry overnight.
 

@@ -5,7 +5,7 @@ All notable changes to the Pila Home Assistant integration.
 ## Unreleased
 
 ### Added
-- **Battery mode** select: `auto`, `charge`, `self_consumption`, or `passthrough`. Home Assistant can now decide when each Pila charges and when it runs your loads from the battery, while staying on the grid. Shows the mode Pila is actually in.
+- **Battery mode** select (firmware 1.4+): `auto`, `charge`, `self_consumption`, or `passthrough`. Home Assistant can now decide when each Pila charges and when it runs your loads from the battery, while staying on the grid. Shows the mode Pila is actually in.
 - **Charge power** number: how fast Pila charges in `charge` mode, so an automation can follow your solar surplus.
 - Example automations: charge Pila only from excess solar, and run from the battery during peak rates.
 
