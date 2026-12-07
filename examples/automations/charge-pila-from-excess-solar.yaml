@@ -1,0 +1,89 @@
+# Charge Pila only from solar you'd otherwise export, then run your loads from
+# the battery after dark.
+#
+# - Sunny with surplus: battery mode `charge`, charge power follows the surplus.
+# - Sun up, no surplus: `passthrough`. The grid powers your loads, the battery waits.
+# - After sunset: `self_consumption`. Pila powers your loads from the battery
+#   and goes back to the grid on its own at your backup reserve.
+#
+# Replace:
+#   sensor.your_grid_power  Power between your home and the grid, in W.
+#                           Positive while importing, negative while exporting.
+#                           If yours is the other way around, flip the sign of grid_w.
+#   your_pila               Your Pila's slug.
+#
+# The automation leaves Pila alone while Battery mode is unknown, which means
+# something other than Home Assistant is in control: off-grid, or a choice made
+# in the Pila app.
+#
+# Paste into Settings → Automations → Add → Edit in YAML.
+
+alias: Charge Pila from excess solar
+description: Charge from solar surplus, run loads from the battery after dark
+trigger:
+  - platform: time_pattern
+    seconds: "/30"
+variables:
+  grid_w: "{{ states('sensor.your_grid_power') | float(0) }}"
+  pila_charging_w: >
+    {{ [states('sensor.your_pila_battery_charge_discharge_rate') | float(0), 0] | max }}
+  # Surplus = what you're exporting now + what Pila is already soaking up.
+  surplus_w: "{{ (pila_charging_w - grid_w) | round(0) | int }}"
+  min_w: "{{ state_attr('number.your_pila_charge_power', 'min') | int(200) }}"
+  max_w: "{{ state_attr('number.your_pila_charge_power', 'max') | int(800) }}"
+  current_mode: "{{ states('select.your_pila_battery_mode') }}"
+condition:
+  - condition: template
+    value_template: >
+      {{ current_mode in ['auto', 'charge', 'self_consumption', 'passthrough'] }}
+  - condition: state
+    entity_id: sensor.your_pila_grid_status
+    state: on_grid
+action:
+  - choose:
+      - alias: Surplus solar, charge from it
+        conditions:
+          - condition: template
+            value_template: "{{ surplus_w >= min_w }}"
+        sequence:
+          - service: number.set_value
+            target:
+              entity_id: number.your_pila_charge_power
+            data:
+              value: "{{ [[(surplus_w // 10) * 10, min_w] | max, max_w] | min }}"
+          - if:
+              - condition: template
+                value_template: "{{ current_mode != 'charge' }}"
+            then:
+              - service: select.select_option
+                target:
+                  entity_id: select.your_pila_battery_mode
+                data:
+                  option: charge
+      - alias: Sun up, no surplus, let the grid carry the loads
+        conditions:
+          - condition: state
+            entity_id: sun.sun
+            state: above_horizon
+          - condition: template
+            value_template: "{{ current_mode != 'passthrough' }}"
+        sequence:
+          - service: select.select_option
+            target:
+              entity_id: select.your_pila_battery_mode
+            data:
+              option: passthrough
+      - alias: After dark, run the loads from the battery
+        conditions:
+          - condition: state
+            entity_id: sun.sun
+            state: below_horizon
+          - condition: template
+            value_template: "{{ current_mode != 'self_consumption' }}"
+        sequence:
+          - service: select.select_option
+            target:
+              entity_id: select.your_pila_battery_mode
+            data:
+              option: self_consumption
+mode: single

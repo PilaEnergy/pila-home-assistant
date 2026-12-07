@@ -7,6 +7,7 @@ Monitor and control your [Pila](https://pilaenergy.com) battery from [Home Assis
 - [Compatibility](#compatibility)
 - [Setup](#setup)
 - [Entities](#entities)
+- [Battery mode control](#battery-mode-control)
 - [Reliability](#reliability)
 - [Home Assistant Energy Dashboard](#home-assistant-energy-dashboard)
 - [Solar readings from Home Assistant](#solar-readings-from-home-assistant)
@@ -20,7 +21,7 @@ Monitor and control your [Pila](https://pilaenergy.com) battery from [Home Assis
 
 | Requirement | Notes |
 |---|---|
-| Pila firmware | 1.2 or newer |
+| Pila firmware | 1.2 or newer. [Battery mode control](#battery-mode-control) needs 1.4 or newer. |
 | Home Assistant | 2024.x or newer (MQTT discovery v2 schema) |
 | MQTT broker | Any MQTT 3.1.1 broker. Mosquitto add-on recommended. |
 | Network | Pila and Home Assistant must be on the same local network |
@@ -148,7 +149,191 @@ A sensor you pair after Pila connects to Home Assistant shows up the next time P
 
 | Name | Type | Values | Description |
 |---|---|---|---|
-| Grid mode | select | `on_grid`, `off_grid` | Switch Pila between on-grid and manual off-grid (island) mode. |
+| Battery mode | select | `auto`, `charge`, `self_consumption`, `passthrough` | What this Pila's battery does while it stays on the grid. Shows the mode your Pila is actually in. See [Battery mode control](#battery-mode-control). |
+| Charge power | number | 200 W up to your Pila's max charge power | How fast Pila charges in `charge` mode. Starts at 800 W. |
+| Site grid mode | select | `on_grid`, `off_grid` | Take every Pila in your home off the grid (island mode), or bring them back. |
+
+> ℹ️ **Upgrading?** *Site grid mode* used to be called *Grid mode*. Home Assistant keeps the old entity ID (`select.your_pila_grid_mode`) until you use **⋮ → Recreate entity IDs**.
+
+## Battery mode control
+
+Home Assistant can tell each Pila what its battery should do while it stays connected to the grid. Requires Pila firmware 1.4 or newer. The point: **you decide when your Pila charges and when it runs your loads**, based on anything Home Assistant knows, like your solar inverter, your whole-home battery, your utility rates, or the time of day.
+
+The classic case is a home on a solar export plan that pays very little, like California's NEM 3.0. On sunny afternoons you export your extra solar for pennies, and at night you buy power back at full price. With battery mode, Home Assistant can charge your Pila only from solar you would otherwise export, then run your fridge from the Pila after dark. That energy stays in your home, and your whole-home battery has less to carry overnight.
+
+### The modes
+
+| Mode | What your Pila does |
+|---|---|
+| `auto` | Pila decides, based on the charging priority set in the Pila app. This is the default. |
+| `charge` | Charges from the grid input at the **Charge power** you set, up to your Pila's max charge power. Your loads keep running from the grid. |
+| `self_consumption` | Powers your loads from the battery while staying connected to the grid. Pila never sends power back to the grid. When the battery reaches your backup reserve, Pila stops discharging and the grid powers your loads again. |
+| `passthrough` | The battery neither charges nor discharges. Grid power goes straight to your loads, and the battery stays ready for an outage. |
+
+To take Pila off the grid entirely and run on battery, use **Site grid mode** instead. It applies to every Pila in your home.
+
+Battery mode applies to one Pila. With more than one Pila, each one has its own **Battery mode** and **Charge power**.
+
+### Things that always come first
+
+Battery mode never gets in the way of backup.
+
+- **Outages.** If the grid goes down, your Pila powers your loads no matter which mode you picked. When the grid comes back, it returns to your mode.
+- **Backup reserve.** Your backup reserve, set in the Pila app, is the floor for `self_consumption`. If the battery ever drops well below the reserve, Pila recharges it to the reserve first, in any mode.
+- **Overload protection.** If your loads draw more than 15 A, Pila steps in to help carry them, in any mode.
+
+### What Home Assistant shows
+
+**Battery mode** always shows the mode your Pila is actually in, not just the last thing you asked for. If something other than Home Assistant is in control, it shows **Unknown**. That happens when your Pila is off the grid, or during a grid event your utility program runs through Pila.
+
+Choosing a charging priority in the Pila app hands control back to Pila, and **Battery mode** goes back to `auto`.
+
+**Charge power** is a setting Home Assistant sends, so it shows the last value you set. Pila starts at 800 W until you set it.
+
+### Set the mode
+
+From a dashboard: add the **Battery mode** and **Charge power** entities to any card and pick a value.
+
+From an automation or script:
+
+```yaml
+action:
+  - service: number.set_value
+    target:
+      entity_id: number.your_pila_charge_power
+    data:
+      value: 600
+  - service: select.select_option
+    target:
+      entity_id: select.your_pila_battery_mode
+    data:
+      option: charge
+```
+
+Changing **Charge power** while your Pila is in `charge` mode takes effect right away, so an automation can keep adjusting it.
+
+### Example: charge only from excess solar
+
+This automation follows your solar surplus. Every 30 seconds it:
+
+1. Charges your Pila at the rate you're exporting, whenever you have at least 200 W of surplus solar. Your home's loads and your whole-home battery get your solar first, because the surplus only shows up once they're satisfied.
+2. Switches to `passthrough` when the surplus disappears while the sun is still up, so your Pila never charges from the grid or your whole-home battery.
+3. Switches to `self_consumption` after sunset, so your Pila runs your fridge from the battery.
+4. Lets Pila go back to grid power on its own once it reaches your backup reserve.
+
+It needs a sensor for the power flowing between your home and the grid, in W. Most solar inverters, whole-home batteries, and energy monitors in Home Assistant provide one.
+
+```yaml
+alias: Charge Pila from excess solar
+description: Charge from solar surplus, run loads from the battery after dark
+trigger:
+  - platform: time_pattern
+    seconds: "/30"
+variables:
+  grid_w: "{{ states('sensor.your_grid_power') | float(0) }}"
+  pila_charging_w: >
+    {{ [states('sensor.your_pila_battery_charge_discharge_rate') | float(0), 0] | max }}
+  # Surplus = what you're exporting now + what Pila is already soaking up.
+  surplus_w: "{{ (pila_charging_w - grid_w) | round(0) | int }}"
+  min_w: "{{ state_attr('number.your_pila_charge_power', 'min') | int(200) }}"
+  max_w: "{{ state_attr('number.your_pila_charge_power', 'max') | int(800) }}"
+  current_mode: "{{ states('select.your_pila_battery_mode') }}"
+condition:
+  - condition: template
+    value_template: >
+      {{ current_mode in ['auto', 'charge', 'self_consumption', 'passthrough'] }}
+  - condition: state
+    entity_id: sensor.your_pila_grid_status
+    state: on_grid
+action:
+  - choose:
+      - alias: Surplus solar, charge from it
+        conditions:
+          - condition: template
+            value_template: "{{ surplus_w >= min_w }}"
+        sequence:
+          - service: number.set_value
+            target:
+              entity_id: number.your_pila_charge_power
+            data:
+              value: "{{ [[(surplus_w // 10) * 10, min_w] | max, max_w] | min }}"
+          - if:
+              - condition: template
+                value_template: "{{ current_mode != 'charge' }}"
+            then:
+              - service: select.select_option
+                target:
+                  entity_id: select.your_pila_battery_mode
+                data:
+                  option: charge
+      - alias: Sun up, no surplus, let the grid carry the loads
+        conditions:
+          - condition: state
+            entity_id: sun.sun
+            state: above_horizon
+          - condition: template
+            value_template: "{{ current_mode != 'passthrough' }}"
+        sequence:
+          - service: select.select_option
+            target:
+              entity_id: select.your_pila_battery_mode
+            data:
+              option: passthrough
+      - alias: After dark, run the loads from the battery
+        conditions:
+          - condition: state
+            entity_id: sun.sun
+            state: below_horizon
+          - condition: template
+            value_template: "{{ current_mode != 'self_consumption' }}"
+        sequence:
+          - service: select.select_option
+            target:
+              entity_id: select.your_pila_battery_mode
+            data:
+              option: self_consumption
+mode: single
+```
+
+Replace `sensor.your_grid_power` with your grid sensor. It should read positive while you import and negative while you export. If yours is the other way around, flip the sign of `grid_w`. The automation skips any pass where **Battery mode** is Unknown, so it never fights an outage, off-grid mode, or a choice you made in the Pila app.
+
+[`examples/automations/charge-pila-from-excess-solar.yaml`](./examples/automations/charge-pila-from-excess-solar.yaml)
+
+> 💡 **Don't need to run it yourself?** In **Maximize Solar** mode, Pila already charges only from surplus solar on its own. Pila reads Enphase systems directly, and for other systems the [solar readings blueprint](#solar-readings-from-home-assistant) feeds it your solar and grid readings. Battery mode is for when you want Home Assistant to make the call.
+
+### Example: run from the battery during peak rates
+
+```yaml
+alias: Pila battery during peak hours
+description: Self-consumption from 4 PM to 9 PM, auto the rest of the day
+trigger:
+  - platform: time
+    at: "16:00:00"
+    id: peak_start
+  - platform: time
+    at: "21:00:00"
+    id: peak_end
+action:
+  - service: select.select_option
+    target:
+      entity_id: select.your_pila_battery_mode
+    data:
+      option: "{{ 'self_consumption' if trigger.id == 'peak_start' else 'auto' }}"
+mode: single
+```
+
+[`examples/automations/battery-mode-peak-hours.yaml`](./examples/automations/battery-mode-peak-hours.yaml)
+
+### Writing your own commands over MQTT
+
+Pila listens on `pila/switch/outlet/{device_id}` for JSON:
+
+| Payload | Effect |
+|---|---|
+| `{"battery_mode": "charge"}` | Sets the battery mode. One of `auto`, `charge`, `self_consumption`, `passthrough`. |
+| `{"charge_power_w": 600}` | Sets the charge power for `charge` mode, in W. Values below 200 W are raised to 200 W. |
+
+Pila reports the active mode as `battery_mode` on `pila/state/{device_id}`. It's `null` while something other than Home Assistant is in control.
 
 ## Reliability
 
@@ -430,7 +615,7 @@ For users who want to bypass HA discovery and consume topics directly.
 | State (published by Pila) | `pila/state/{device_id}` | no |
 | Availability (published by Pila, also the LWT) | `pila/availability/{device_id}` (`online` / `offline`) | yes |
 | HA Core birth/will (subscribed by Pila) | `homeassistant/status` | — |
-| Commands (subscribed by Pila) | `pila/switch/outlet/{device_id}` | — |
+| Commands (subscribed by Pila): outlets, grid mode, battery mode, charge power | `pila/switch/outlet/{device_id}` | — |
 | Solar readings (subscribed by Pila) | `pila/solar` | no |
 
 State messages are published at QoS 2. The discovery config is re-published every time Pila connects to the broker AND every time Home Assistant Core publishes `online` on `homeassistant/status`, so HA Core restarts auto-recover without any user action.
